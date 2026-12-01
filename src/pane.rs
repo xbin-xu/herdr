@@ -3820,6 +3820,22 @@ impl PaneRuntime {
     }
 
     pub fn cwd_for_persistence(&self) -> Option<std::path::PathBuf> {
+        // The OSC-reported cwd is the shell's own, authoritative location.
+        // MSYS shells (git bash) never update the Win32 process cwd after
+        // `cd`, so the PEB read below returns the spawn directory forever;
+        // only the reported cwd tracks reality there. Shells without OSC
+        // reporting (or before their first prompt) report nothing and fall
+        // through to the process query unchanged.
+        if let Some(cwd) = self
+            .reported_cwd
+            .lock()
+            .ok()
+            .and_then(|cwd| cwd.clone())
+            .filter(|cwd| cwd.is_absolute())
+        {
+            return Some(cwd);
+        }
+
         let pid = self.child_pid.load(Ordering::Acquire);
         let exited = self.cwd_process_exited.load(Ordering::Acquire);
         if let Some(cwd) = (!exited)
@@ -3837,7 +3853,6 @@ impl PaneRuntime {
             .lock()
             .ok()
             .and_then(|cwd| cwd.clone())
-            .or_else(|| self.reported_cwd.lock().ok().and_then(|cwd| cwd.clone()))
     }
 
     pub fn child_pid(&self) -> Option<u32> {
